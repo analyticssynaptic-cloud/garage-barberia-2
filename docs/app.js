@@ -19,6 +19,13 @@
       });
   }
 
+  // Varias consultas en una sola petición
+  function apiBatch(calls) {
+    return api('batch', { calls: calls }).then(function (rs) {
+      return rs.map(function (r) { if (!r.ok) { var e = new Error(r.error); e.code = r.code; throw e; } return r.data; });
+    });
+  }
+
   // ---------- Sesión ----------
   function saveSession() { localStorage.setItem('gb2', JSON.stringify({ t: S.token, u: S.user })); }
   function logoutLocal() { S.token = null; S.user = null; localStorage.removeItem('gb2'); show('login'); }
@@ -85,9 +92,15 @@
     var rows = S.cache[ent] || []; for (var i = 0; i < rows.length; i++) if (rows[i].id === id) return rows[i].nombre;
     return id || '';
   }
-  function loadRefs(names) {
-    return Promise.all(names.map(function (n) { return api('list', { entity: n }).then(function (r) { S.cache[n] = r; }); }));
+  // refs se guardan 60 s y se invalidan al guardar/anular
+  S.refAt = {};
+  function loadRefs(names, extra) {
+    var now = Date.now(), need = names.filter(function (n) { return !S.cache[n] || now - (S.refAt[n] || 0) > 60000; });
+    var calls = need.map(function (n) { return { action: 'list', entity: n }; }).concat(extra ? [extra] : []);
+    if (!calls.length) return Promise.resolve([]);
+    return apiBatch(calls).then(function (rs) { need.forEach(function (n, i) { S.cache[n] = rs[i]; S.refAt[n] = Date.now(); }); return rs.slice(need.length); });
   }
+  function dropRefs() { S.refAt = {}; }
   function fotoImg(id, cls) {
     if (!id) return '';
     var uid = 'f' + Math.random().toString(36).slice(2);
@@ -138,8 +151,9 @@
     var refs = [];
     def.cols.forEach(function (c) { if (c.t.indexOf('ref:') === 0 && !(isB && c.t === 'ref:Barberos')) refs.push(c.t.slice(4)); });
     var q = hasDate ? { entity: ent, desde: S.mes + '-01', hasta: S.mes + '-31' } : { entity: ent };
-    return Promise.all([loadRefs(refs), api('list', q)]).then(function (a) {
-      var rows = a[1], cols = SHOW[ent].filter(function (k) { return !(isB && k === 'barbero_id'); }), v = $('#view');
+    q.action = 'list';
+    return loadRefs(refs, q).then(function (a) {
+      var rows = a[0], cols = SHOW[ent].filter(function (k) { return !(isB && k === 'barbero_id'); }), v = $('#view');
       var tot = hasDate && (ent === 'Ingresos' || ent === 'Gastos') ? rows.filter(function (r) { return ent === 'Ingresos' || r.aprobacion !== 'rechazado'; }).reduce(function (s, r) { return s + Number(r.valor || 0); }, 0) : null;
       v.innerHTML = '<div class="bar">' + (hasDate ? '<label>Mes<input type="month" id="fMes" value="' + S.mes + '"></label>' : '') +
         '<label style="flex:1;min-width:160px">Buscar<input id="fQ" placeholder="Escribe para filtrar…"></label><span class="sp"></span>' +
@@ -155,7 +169,7 @@
         tr.addEventListener('click', function (e) {
           if (e.target.tagName === 'IMG') return;
           var a = e.target.dataset && e.target.dataset.a;
-          if (a !== undefined) { e.stopPropagation(); api('aprobarGasto', { id: r.id, aprobar: a === '1' }).then(function () { toast(a === '1' ? 'Gasto aprobado' : 'Gasto rechazado'); go(ent); }).catch(function (er) { toast(er.message, true); }); return; }
+          if (a !== undefined) { e.stopPropagation(); api('aprobarGasto', { id: r.id, aprobar: a === '1' }).then(function () { dropRefs(); toast(a === '1' ? 'Gasto aprobado' : 'Gasto rechazado'); go(ent); }).catch(function (er) { toast(er.message, true); }); return; }
           if (canE) form(ent, r, refs);
         });
         tb.appendChild(tr);
@@ -194,11 +208,11 @@
       };
     });
     $('#fC').onclick = closeModal;
-    if ($('#fDel')) $('#fDel').onclick = function () { if (confirm('¿Anular este registro? Quedará fuera de los totales.')) api('anular', { entity: ent, id: rec.id }).then(function () { closeModal(); toast('Registro anulado'); go(ent); }).catch(function (e) { $('#fE').textContent = e.message; }); };
+    if ($('#fDel')) $('#fDel').onclick = function () { if (confirm('¿Anular este registro? Quedará fuera de los totales.')) api('anular', { entity: ent, id: rec.id }).then(function () { dropRefs(); closeModal(); toast('Registro anulado'); go(ent); }).catch(function (e) { $('#fE').textContent = e.message; }); };
     $('#fS').onclick = function () {
       var data = { id: rec ? rec.id : undefined }; document.querySelectorAll('#fld [data-k]').forEach(function (el) { data[el.dataset.k] = el.value; });
       var b = $('#fS'); b.disabled = true;
-      api('save', { entity: ent, data: data }).then(function () { closeModal(); toast('Guardado'); go(ent); }).catch(function (e) { $('#fE').textContent = e.message; b.disabled = false; });
+      api('save', { entity: ent, data: data }).then(function () { dropRefs(); closeModal(); toast('Guardado'); go(ent); }).catch(function (e) { $('#fE').textContent = e.message; b.disabled = false; });
     };
   }
 

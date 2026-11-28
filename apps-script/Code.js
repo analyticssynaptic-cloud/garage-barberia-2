@@ -39,6 +39,7 @@ var ENT = {
     c('concepto', 'text', 1), c('valor', 'num', 1), c('proveedor', 'text'), c('urgente', 'sel', 0, ['no', 'si'], 'Reparacion urgente'),
     c('soporte', 'foto'), c('notas', 'text')], extra: ['aprobacion', 'aprobado_por'], write: ['admin', 'operador'], noBarbero: true, dateKey: 'fecha' }
 };
+var SCHEMA_VER = 'v2'; // sube este valor si cambias columnas o hojas
 var SYS = ['creado_por', 'creado_en', 'actualizado_en', 'anulado'];
 function c(k, t, req, o, label) { return { k: k, t: t, req: req ? 1 : 0, o: o || null, label: label || null }; }
 function headersOf(name) { var e = ENT[name]; return ['id'].concat(e.cols.map(function (x) { return x.k; }), e.extra || [], SYS); }
@@ -79,6 +80,8 @@ function route(a, req, u) {
     case 'getLocal': need(u, ['admin', 'operador', 'consulta']); return localCfg();
     case 'list': return listEnt(req, u);
     case 'save': return saveEnt(req, u);
+    case 'saveMany': return saveMany(req, u);
+    case 'batch': return batch(req, u);
     case 'anular': need(u, ['admin']); return anular(req, u);
     case 'aprobarGasto': need(u, ['admin', 'consulta']); return aprobarGasto(req, u);
     case 'subirFoto': need(u, ['admin', 'operador', 'barbero']); return subirFoto(req, u);
@@ -94,13 +97,26 @@ function route(a, req, u) {
     default: fail('Accion desconocida: ' + a);
   }
 }
+// Varias consultas en una sola peticion (una sesion, un viaje de red)
+function batch(req, u) {
+  var calls = req.calls; if (!Array.isArray(calls) || calls.length > 12) fail('Lote invalido');
+  return calls.map(function (c) {
+    try {
+      if (!c || c.action === 'batch' || c.action === 'login') fail('Accion no permitida en lote');
+      return { ok: true, data: route(c.action, c, u) };
+    } catch (err) { return { ok: false, error: String(err.message || err), code: err.code || '' }; }
+  });
+}
 function need(u, roles) { if (roles.indexOf(u.rol) < 0) fail('No tienes permiso para esta accion', 'FORBIDDEN'); }
 
 // ---------- Hojas ----------
-function ss() { return SpreadsheetApp.openById(SHEET_ID); }
+var _ss;
+function ss() { return _ss || (_ss = SpreadsheetApp.openById(SHEET_ID)); }
 var _ensured = false;
 function ensureSchema() {
   if (_ensured) return; _ensured = true;
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('schema') === SCHEMA_VER) return; // ya validado: evita recorrer 12 hojas en cada peticion
   var book = ss();
   var defs = {
     Usuarios: ['usuario', 'nombre', 'rol', 'salt', 'hash', 'activo', 'debe_cambiar', 'creado_en', 'ultimo_login', 'barbero_id', 'consentimiento_en'],
@@ -133,6 +149,7 @@ function ensureSchema() {
   }
   var s1 = book.getSheetByName('Sheet1') || book.getSheetByName('Hoja 1') || book.getSheetByName('Hoja1');
   if (s1 && s1.getLastRow() === 0 && book.getSheets().length > 1) book.deleteSheet(s1);
+  props.setProperty('schema', SCHEMA_VER);
 }
 function now() { return Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm:ss'); }
 function today() { return Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd'); }
@@ -209,10 +226,16 @@ function session(token) {
     cache.put('s_' + th, JSON.stringify({ usuario: usuario, exp: exp }), 3600);
   }
   if (exp < new Date().getTime()) fail('Sesion expirada', 'NO_SESSION');
-  var u = readAll('Usuarios').filter(function (x) { return x.usuario === usuario; })[0];
+  var uc = cache.get('u_' + usuario), u;
+  if (uc) u = JSON.parse(uc);
+  else {
+    u = readAll('Usuarios').filter(function (x) { return x.usuario === usuario; })[0];
+    if (u) cache.put('u_' + usuario, JSON.stringify(u), 300);
+  }
   if (!u || u.activo !== 'SI') fail('Usuario inactivo', 'NO_SESSION');
   return u;
 }
+function dropUser(usuario) { CacheService.getScriptCache().remove('u_' + usuario); }
 function logout(token) {
   var th = sha(String(token));
   CacheService.getScriptCache().remove('s_' + th);
@@ -229,6 +252,7 @@ function cambiarClave(u, req) {
   var salt = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
   var sh = ss().getSheetByName('Usuarios');
   sh.getRange(u._row, 4, 1, 4).setValues([[salt, hashPwd(req.nueva, salt), 'SI', 'NO']]);
+  dropUser(u.usuario);
   audit(u, 'cambio_clave', 'Usuarios', u.usuario, '');
   return true;
 }
@@ -261,6 +285,7 @@ function resetClave(req, u) {
   checkPwd(req.clave);
   var salt = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
   ss().getSheetByName('Usuarios').getRange(t._row, 4, 1, 4).setValues([[salt, hashPwd(req.clave, salt), 'SI', 'SI']]);
+  dropUser(t.usuario);
   audit(u, 'reset_clave', 'Usuarios', t.usuario, '');
   return true;
 }
@@ -269,6 +294,7 @@ function estadoUsuario(req, u) {
   if (!t) fail('Usuario no existe');
   if (t.usuario === u.usuario) fail('No puedes desactivarte a ti mismo');
   ss().getSheetByName('Usuarios').getRange(t._row, 6).setValue(req.activo ? 'SI' : 'NO');
+  dropUser(t.usuario);
   audit(u, req.activo ? 'activar_usuario' : 'desactivar_usuario', 'Usuarios', t.usuario, '');
   return true;
 }
@@ -348,6 +374,32 @@ function saveEnt(req, u) {
     }
     return { id: id };
   } finally { lock.releaseLock(); }
+}
+// Carga masiva (solo registros nuevos): una sola escritura a la hoja y un solo bloqueo
+function saveMany(req, u) {
+  var name = req.entity, e = entOf(name);
+  need(u, e.write);
+  var items = req.items; if (!Array.isArray(items) || !items.length || items.length > 200) fail('Lote invalido (1-200 registros)');
+  var sh = ss().getSheetByName(name), h = headersOf(name), rows = [], ids = [], stamp = now();
+  e.cols.forEach(function () { });
+  items.forEach(function (d) {
+    var rec = {};
+    e.cols.forEach(function (col) {
+      rec[col.k] = cleanValue(col, (d || {})[col.k]);
+      if (col.req && rec[col.k] === '') fail('Falta el campo: ' + (col.label || col.k));
+    });
+    var id = name.slice(0, 3).toUpperCase() + '-' + Utilities.getUuid().slice(0, 8);
+    var row = h.map(function (k) { return k === 'id' ? id : (k in rec ? rec[k] : ''); });
+    row[h.indexOf('creado_por')] = u.usuario; row[h.indexOf('creado_en')] = stamp; row[h.indexOf('actualizado_en')] = stamp;
+    if (name === 'Gastos') applyGastoRule(rec, row, h, false);
+    rows.push(row); ids.push(id);
+  });
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, h.length).setValues(rows);
+    audit(u, 'crear_masivo', name, ids[0], rows.length + ' registros');
+  } finally { lock.releaseLock(); }
+  return { ids: ids };
 }
 function applyGastoRule(rec, row, h, isEdit, old) {
   var i = h.indexOf('aprobacion'), j = h.indexOf('aprobado_por');
@@ -509,6 +561,7 @@ function guardarPerfil(u, req) {
   var us = ss().getSheetByName('Usuarios');
   us.getRange(u._row, 2).setValue(nombre);
   if (!u.consentimiento_en) us.getRange(u._row, 11).setValue(now());
+  dropUser(u.usuario);
   audit(u, 'perfil', 'Barberos', b.id, u.consentimiento_en ? 'actualizado' : 'consentimiento aceptado');
   return true;
 }
