@@ -37,7 +37,7 @@
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (!j.ok) throw new Error(j.error);
-        if (j.data.user.rol === 'barbero') { localStorage.setItem('gb2b', JSON.stringify({ t: j.data.token, u: j.data.user })); location.href = 'barberos/'; return; }
+        if (j.data.user.rol === 'barbero') { localStorage.setItem('gb2b', JSON.stringify({ t: j.data.token, u: j.data.user })); location.href = 'https://analyticssynaptic-cloud.github.io/garage-barberia-2-barberos/'; return; }
         S.token = j.data.token; S.user = j.data.user; saveSession(); $('#lPass').value = ''; boot();
       })
       .catch(function (err) { $('#lErr').textContent = err.message || 'No se pudo conectar'; })

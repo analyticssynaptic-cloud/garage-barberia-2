@@ -24,7 +24,7 @@ clasp update-deployment <deploymentId> --user synaptic   # mantiene la URL /exec
 - Un barbero solo ve sus propios turnos, citas y servicios, y los clientes; no ve finanzas ni a otros barberos.
 
 ## App de barberos (celular)
-`/barberos/` es una app aparte, pensada para el celular, solo para usuarios con rol *barbero* (turno con foto y ubicación, registrar servicios, clientes y citas). El panel de gestión (`/`) es para administración. Si un barbero entra al panel, se le redirige a la app. Se puede instalar en el celular con "Agregar a pantalla de inicio".
+Vive en su propio repo: `garage-barberia-2-barberos` (https://analyticssynaptic-cloud.github.io/garage-barberia-2-barberos/). Usa la misma API. Si un barbero entra a este panel, se le redirige a esa app.
 
 ## Participación del proyecto
 El Resumen muestra una línea informativa con el 5 % de los ingresos del mes (no se resta de la utilidad de los socios). Se cambia con una fila `PARTICIPACION_PCT` en la hoja `Config`.
