@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#111111">
+<title>Garage Barbería 2 · Gestión</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="loginForm" class="card login-card" autocomplete="on">
+    <div class="brand">GARAGE <span>BARBERÍA 2</span></div>
+    <p class="muted">Acceso al sistema de gestión</p>
+    <label>Usuario<input id="lUser" autocomplete="username" required autocapitalize="none"></label>
+    <label>Contraseña<input id="lPass" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary" id="lBtn">Ingresar</button>
+    <p class="err" id="lErr"></p>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header class="top">
+    <div class="brand sm">GARAGE <span>BARBERÍA 2</span></div>
+    <div class="who"><span id="who"></span><button class="btn ghost sm" id="btnPass">Clave</button><button class="btn ghost sm" id="btnOut">Salir</button></div>
+  </header>
+  <nav id="nav" class="nav"></nav>
+  <main id="view"></main>
+</div>
+
+<div id="modal" class="modal hidden"><div class="card modal-card" id="modalBody"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
