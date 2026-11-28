@@ -1,7 +1,7 @@
 # Garage Barbería 2 · Sistema de gestión (REPO PRIVADO)
 
 - `apps-script/` → backend (Google Apps Script) ligado a la hoja de cálculo y a la carpeta de fotos de Drive. Se sube con `clasp push --force --user synaptic`.
-- `frontend/` → página web (HTML/JS estático) que consume la API. Configura la URL en `frontend/config.js`.
+- `docs/` → página web (HTML/JS estático) que consume la API. Configura la URL en `docs/config.js`.
 - `serve.js` → servidor local de prueba: `node serve.js` y abrir http://localhost:5173
 
 ## Seguridad

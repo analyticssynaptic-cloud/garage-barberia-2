@@ -1,6 +1,6 @@
 // Genera logo.svg, logo-mark.svg y texture.svg del front. Uso: node tools/make-logo.js
 const fs = require('fs');
-const out = (f, s) => fs.writeFileSync('frontend/' + f, s);
+const out = (f, s) => fs.writeFileSync('docs/' + f, s);
 
 let teeth = '';
 for (let i = 0; i < 16; i++) teeth += `<rect x="-10" y="-118" width="20" height="26" rx="3" transform="rotate(${i * 22.5})"/>`;
