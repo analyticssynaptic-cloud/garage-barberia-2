@@ -3,7 +3,7 @@
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var S = { token: null, user: null, schema: null, cache: {}, tab: 'Resumen', mes: new Date().toISOString().slice(0, 7), fotos: {} };
-  var LABELS = { Resumen: 'Resumen', Ingresos: 'Ingresos', Gastos: 'Gastos y costos', Clientes: 'Clientes', Citas: 'Citas', Barberos: 'Barberos', Cortes: 'Cortes', Usuarios: 'Usuarios' };
+  var LABELS = { Turno: 'Mi turno', Asistencia: 'Asistencia', Perfil: 'Mi perfil', Resumen: 'Resumen', Ingresos: 'Ingresos', Gastos: 'Gastos y costos', Clientes: 'Clientes', Citas: 'Citas', Barberos: 'Barberos', Cortes: 'Cortes', Usuarios: 'Usuarios' };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   var money = function (n) { return '$' + Math.round(Number(n) || 0).toLocaleString('es-CO'); };
@@ -41,22 +41,22 @@
   function boot() {
     show('app'); $('#who').textContent = S.user.nombre + ' · ' + S.user.rol;
     api('schema').then(function (sc) {
-      S.schema = sc; buildNav(); go(S.tab);
-      if (S.user.debe_cambiar) passModal(true);
+      S.schema = sc; if (S.user.rol === 'barbero' && S.tab === 'Resumen') S.tab = 'Turno'; buildNav(); go(S.tab);
+      if (S.user.debe_cambiar) passModal(true); else if (needsPerfil()) perfilModal(true);
     }).catch(function (e) { toast(e.message, true); });
   }
 
   function buildNav() {
-    var tabs = ['Resumen', 'Ingresos', 'Gastos', 'Clientes', 'Citas', 'Barberos', 'Cortes'];
+    var tabs = S.user.rol === 'barbero' ? ['Turno', 'Clientes', 'Citas', 'Ingresos', 'Perfil'] : ['Resumen', 'Ingresos', 'Gastos', 'Clientes', 'Citas', 'Barberos', 'Asistencia', 'Cortes'];
     if (S.user.rol === 'admin') tabs.push('Usuarios');
     var n = $('#nav'); n.innerHTML = '';
-    tabs.forEach(function (t) { var b = document.createElement('button'); b.textContent = LABELS[t]; b.dataset.t = t; b.onclick = function () { go(t); }; n.appendChild(b); });
+    tabs.forEach(function (t) { var b = document.createElement('button'); b.textContent = (S.user.rol === 'barbero' && t === 'Ingresos') ? 'Mis servicios' : LABELS[t]; b.dataset.t = t; b.onclick = function () { go(t); }; n.appendChild(b); });
   }
   function go(t) {
     S.tab = t;
     document.querySelectorAll('#nav button').forEach(function (b) { b.classList.toggle('on', b.dataset.t === t); });
     var v = $('#view'); v.innerHTML = '<p class="empty">Cargando…</p>';
-    var f = t === 'Resumen' ? vResumen : t === 'Cortes' ? vCortes : t === 'Usuarios' ? vUsuarios : function () { return vLista(t); };
+    var f = t === 'Turno' ? vTurno : t === 'Perfil' ? vPerfil : t === 'Asistencia' ? vAsistencia : t === 'Resumen' ? vResumen : t === 'Cortes' ? vCortes : t === 'Usuarios' ? vUsuarios : function () { return vLista(t); };
     Promise.resolve(f()).catch(function (e) { v.innerHTML = '<p class="empty err">' + esc(e.message) + '</p>'; });
   }
 
@@ -75,7 +75,7 @@
     if (!forced) $('#pC').onclick = closeModal;
     $('#pOk').onclick = function () {
       api('cambiarClave', { actual: $('#pA').value, nueva: $('#pN').value }).then(function () {
-        S.lockModal = false; S.user.debe_cambiar = false; saveSession(); closeModal(); toast('Contraseña actualizada');
+        S.lockModal = false; S.user.debe_cambiar = false; saveSession(); closeModal(); toast('Contraseña actualizada'); if (needsPerfil()) perfilModal(true);
       }).catch(function (e) { $('#pE').textContent = e.message; });
     };
   }
@@ -134,12 +134,12 @@
   }
 
   function vLista(ent) {
-    var def = S.schema.entities[ent], canW = def.write.indexOf(S.user.rol) >= 0, hasDate = !!def.dateKey;
+    var def = S.schema.entities[ent], canW = def.write.indexOf(S.user.rol) >= 0, hasDate = !!def.dateKey, isB = S.user.rol === 'barbero', canE = canW && !(isB && ent === 'Ingresos');
     var refs = [];
-    def.cols.forEach(function (c) { if (c.t.indexOf('ref:') === 0) refs.push(c.t.slice(4)); });
+    def.cols.forEach(function (c) { if (c.t.indexOf('ref:') === 0 && !(isB && c.t === 'ref:Barberos')) refs.push(c.t.slice(4)); });
     var q = hasDate ? { entity: ent, desde: S.mes + '-01', hasta: S.mes + '-31' } : { entity: ent };
     return Promise.all([loadRefs(refs), api('list', q)]).then(function (a) {
-      var rows = a[1], cols = SHOW[ent], v = $('#view');
+      var rows = a[1], cols = SHOW[ent].filter(function (k) { return !(isB && k === 'barbero_id'); }), v = $('#view');
       var tot = hasDate && (ent === 'Ingresos' || ent === 'Gastos') ? rows.filter(function (r) { return ent === 'Ingresos' || r.aprobacion !== 'rechazado'; }).reduce(function (s, r) { return s + Number(r.valor || 0); }, 0) : null;
       v.innerHTML = '<div class="bar">' + (hasDate ? '<label>Mes<input type="month" id="fMes" value="' + S.mes + '"></label>' : '') +
         '<label style="flex:1;min-width:160px">Buscar<input id="fQ" placeholder="Escribe para filtrar…"></label><span class="sp"></span>' +
@@ -149,14 +149,14 @@
         (rows.length ? '' : '<p class="empty">Sin registros.</p>');
       var tb = $('#tb');
       rows.forEach(function (r) {
-        var tr = document.createElement('tr'); tr.className = canW ? 'click' : ''; tr._t = JSON.stringify(r).toLowerCase() + cols.map(function (k) { return String(refName((def.cols.filter(function (c) { return c.k === k; })[0] || { t: '' }).t.slice(4), r[k])).toLowerCase(); }).join(' ');
+        var tr = document.createElement('tr'); tr.className = canE ? 'click' : ''; tr._t = JSON.stringify(r).toLowerCase() + cols.map(function (k) { return String(refName((def.cols.filter(function (c) { return c.k === k; })[0] || { t: '' }).t.slice(4), r[k])).toLowerCase(); }).join(' ');
         tr.innerHTML = cols.map(function (k) { return '<td>' + cell(ent, r, k) + '</td>'; }).join('') +
           (ent === 'Gastos' ? '<td>' + (r.aprobacion === 'pendiente' && (S.user.rol === 'admin' || S.user.rol === 'consulta') ? '<button class="btn ok sm" data-a="1">Aprobar</button> <button class="btn danger sm" data-a="0">Rechazar</button>' : '') + '</td>' : '');
         tr.addEventListener('click', function (e) {
           if (e.target.tagName === 'IMG') return;
           var a = e.target.dataset && e.target.dataset.a;
           if (a !== undefined) { e.stopPropagation(); api('aprobarGasto', { id: r.id, aprobar: a === '1' }).then(function () { toast(a === '1' ? 'Gasto aprobado' : 'Gasto rechazado'); go(ent); }).catch(function (er) { toast(er.message, true); }); return; }
-          if (canW) form(ent, r, refs);
+          if (canE) form(ent, r, refs);
         });
         tb.appendChild(tr);
       });
@@ -170,6 +170,7 @@
     var def = S.schema.entities[ent], d = rec || {}, today = new Date().toISOString().slice(0, 10);
     var html = '<h2>' + (rec ? 'Editar' : 'Nuevo') + ' · ' + esc(LABELS[ent]) + '</h2><div class="row2" id="fld">';
     def.cols.forEach(function (c) {
+      if (S.user.rol === 'barbero' && (c.k === 'barbero_id' || (ent === 'Ingresos' && c.k === 'tipo'))) return;
       var val = d[c.k] !== undefined ? d[c.k] : (c.t === 'date' && c.req ? today : '');
       var lab = esc(c.label || hd(c.k) || 'Foto') + (c.req ? ' *' : ''), inp;
       if (c.t === 'sel') inp = '<select data-k="' + c.k + '">' + (c.req ? '' : '<option value=""></option>') + c.o.map(function (o) { return '<option' + (o === val ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>';
@@ -232,15 +233,17 @@
 
   // ---------- Usuarios (admin) ----------
   function vUsuarios() {
-    return api('usuarios').then(function (rows) {
+    return Promise.all([loadRefs(['Barberos']), api('usuarios')]).then(function (a) {
+      var rows = a[1];
       var v = $('#view');
       v.innerHTML = '<div class="bar"><h2 style="margin:0">Usuarios</h2><span class="sp"></span><button class="btn primary" id="uNew">+ Nuevo usuario</button></div><div class="tblw"><table><thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Último ingreso</th><th>Estado</th><th></th></tr></thead><tbody>' +
-        rows.map(function (u) { return '<tr><td>' + esc(u.usuario) + '</td><td>' + esc(u.nombre) + '</td><td>' + esc(u.rol) + '</td><td>' + esc(u.ultimo_login) + '</td><td><span class="tag ' + (u.activo === 'SI' ? 'ok' : 'bad') + '">' + (u.activo === 'SI' ? 'activo' : 'inactivo') + '</span></td><td><button class="btn sm" data-r="' + esc(u.usuario) + '">Restablecer clave</button> ' + (u.usuario !== S.user.usuario ? '<button class="btn sm ' + (u.activo === 'SI' ? 'danger' : 'ok') + '" data-s="' + esc(u.usuario) + '" data-v="' + (u.activo === 'SI' ? 0 : 1) + '">' + (u.activo === 'SI' ? 'Desactivar' : 'Activar') + '</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+        rows.map(function (u) { return '<tr><td>' + esc(u.usuario) + '</td><td>' + esc(u.nombre) + '</td><td>' + esc(u.rol) + (u.rol === 'barbero' ? ' · perfil ' + esc(u.perfil) : '') + '</td><td>' + esc(u.ultimo_login) + '</td><td><span class="tag ' + (u.activo === 'SI' ? 'ok' : 'bad') + '">' + (u.activo === 'SI' ? 'activo' : 'inactivo') + '</span></td><td><button class="btn sm" data-r="' + esc(u.usuario) + '">Restablecer clave</button> ' + (u.usuario !== S.user.usuario ? '<button class="btn sm ' + (u.activo === 'SI' ? 'danger' : 'ok') + '" data-s="' + esc(u.usuario) + '" data-v="' + (u.activo === 'SI' ? 0 : 1) + '">' + (u.activo === 'SI' ? 'Desactivar' : 'Activar') + '</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
         '<p class="muted" style="margin-top:12px">Roles: <b>admin</b> (todo), <b>operador</b> (registra ingresos, gastos, clientes y citas), <b>consulta</b> (solo ve; puede aprobar gastos grandes — pensado para el partícipe).</p>';
       $('#uNew').onclick = function () {
-        modal('<h2>Nuevo usuario</h2><label>Usuario<input id="nU" autocapitalize="none"></label><label>Nombre<input id="nN"></label><label>Rol<select id="nR"><option>operador</option><option>consulta</option><option>admin</option></select></label><label>Contraseña inicial<input id="nP" type="text" autocomplete="off"></label><p class="muted" style="font-size:13px">Tendrá que cambiarla en su primer ingreso.</p><p class="err" id="nE"></p><div class="acts"><button class="btn" id="nC">Cancelar</button><button class="btn primary" id="nS">Crear</button></div>');
+        modal('<h2>Nuevo usuario</h2><label>Usuario<input id="nU" autocapitalize="none"></label><label>Nombre<input id="nN"></label><label>Rol<select id="nR"><option>operador</option><option>consulta</option><option>admin</option><option>barbero</option></select></label><label id="nBL" class="hidden">Barbero (ficha)<select id="nB"><option value=""></option>' + (S.cache.Barberos || []).map(function (b) { return '<option value="' + esc(b.id) + '">' + esc(b.nombre) + '</option>'; }).join('') + '</select></label><label>Contraseña inicial<input id="nP" type="text" autocomplete="off"></label><p class="muted" style="font-size:13px">Tendrá que cambiarla en su primer ingreso.</p><p class="err" id="nE"></p><div class="acts"><button class="btn" id="nC">Cancelar</button><button class="btn primary" id="nS">Crear</button></div>');
         $('#nC').onclick = closeModal;
-        $('#nS').onclick = function () { api('crearUsuario', { usuario: $('#nU').value, nombre: $('#nN').value, rol: $('#nR').value, clave: $('#nP').value }).then(function () { closeModal(); toast('Usuario creado'); go('Usuarios'); }).catch(function (e) { $('#nE').textContent = e.message; }); };
+        $('#nR').onchange = function () { $('#nBL').classList.toggle('hidden', this.value !== 'barbero'); };
+        $('#nS').onclick = function () { api('crearUsuario', { usuario: $('#nU').value, nombre: $('#nN').value, rol: $('#nR').value, barbero_id: $('#nB').value, clave: $('#nP').value }).then(function () { closeModal(); toast('Usuario creado'); go('Usuarios'); }).catch(function (e) { $('#nE').textContent = e.message; }); };
       };
       v.querySelectorAll('[data-r]').forEach(function (b) { b.onclick = function () {
         modal('<h2>Restablecer clave de ' + esc(b.dataset.r) + '</h2><label>Nueva contraseña temporal<input id="rP" type="text" autocomplete="off"></label><p class="err" id="rE"></p><div class="acts"><button class="btn" id="rC">Cancelar</button><button class="btn primary" id="rS">Guardar</button></div>');
@@ -248,6 +251,103 @@
         $('#rS').onclick = function () { api('resetClave', { usuario: b.dataset.r, clave: $('#rP').value }).then(function () { closeModal(); toast('Clave restablecida'); }).catch(function (e) { $('#rE').textContent = e.message; }); };
       }; });
       v.querySelectorAll('[data-s]').forEach(function (b) { b.onclick = function () { api('estadoUsuario', { usuario: b.dataset.s, activo: b.dataset.v === '1' }).then(function () { go('Usuarios'); }).catch(function (e) { toast(e.message, true); }); }; });
+    });
+  }
+
+  // ---------- Barberos: perfil, turno y asistencia ----------
+  function needsPerfil() { return S.user.rol === 'barbero' && !S.user.perfil_completo; }
+  function iso(d) { return d.toISOString().slice(0, 10); }
+  function fmtMin(m) { return m == null ? '—' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; }
+  function mapLink(lat, lng, t) { return lat === '' || lat == null ? '' : '<a class="lnk" target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + encodeURIComponent(lat + ',' + lng) + '">' + t + '</a>'; }
+  function estTag(e) {
+    e = String(e || ''); var bad = e.indexOf('fuera') >= 0;
+    return '<span class="tag ' + (bad ? 'bad' : e === 'en_local' ? 'ok' : '') + '">' + esc(e.replace(/_/g, ' ')) + '</span>';
+  }
+  function getPos() {
+    return new Promise(function (res, rej) {
+      if (!navigator.geolocation) return rej(new Error('Este dispositivo no permite ubicación.'));
+      navigator.geolocation.getCurrentPosition(function (p) { res({ lat: p.coords.latitude, lng: p.coords.longitude, prec: p.coords.accuracy }); }, function (e) {
+        rej(new Error(e.code === 1 ? 'Permiso de ubicación denegado. Actívalo en tu navegador o celular para poder registrar.' : 'No se pudo obtener tu ubicación. Activa el GPS e intenta de nuevo.'));
+      }, { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
+    });
+  }
+
+  var CONSENT = 'Autorizo a GARAGE BARBERÍA 2 a tratar mis datos personales (nombre, cédula y teléfono), mi fotografía de ingreso y mi ubicación únicamente en el momento en que yo registro mi entrada y mi salida, con la finalidad de dejar constancia de mi presencia en el establecimiento y liquidar el canon o los servicios. No hay seguimiento continuo de mi ubicación. Conozco mis derechos a conocer, actualizar, rectificar y suprimir mis datos (Ley 1581 de 2012) y puedo ejercerlos ante la administración.';
+
+  function perfilModal(forced) {
+    S.lockModal = forced;
+    api('miPerfil').then(function (p) {
+      modal('<h2>' + (forced ? 'Completa tu perfil' : 'Mis datos') + '</h2>' + (forced ? '<p class="muted">Necesitamos tus datos para poder registrar tu turno.</p>' : '') +
+        '<label>Nombre completo<input id="fN" value="' + esc(p.nombre === 'PRUEBA' ? '' : p.nombre) + '" autocomplete="name"></label>' +
+        '<div class="row2"><label>Cédula<input id="fD" inputmode="numeric" value="' + esc(p.documento) + '"></label><label>Teléfono<input id="fT" inputmode="tel" value="' + esc(p.telefono) + '" autocomplete="tel"></label></div>' +
+        (p.perfil_completo ? '<p class="muted" style="font-size:12px">Consentimiento aceptado: ' + esc(p.consentimiento_en) + '</p>' : '<div class="legal">' + esc(CONSENT) + '</div><label class="chk"><input type="checkbox" id="fA"> Leí y acepto el tratamiento de mis datos, mi foto y mi ubicación al registrar entrada y salida.</label>') +
+        '<p class="err" id="fE"></p><div class="acts">' + (forced ? '' : '<button class="btn" id="fC">Cerrar</button>') + '<button class="btn primary" id="fS">Guardar</button></div>');
+      if (!forced) $('#fC').onclick = closeModal;
+      $('#fS').onclick = function () {
+        api('guardarPerfil', { nombre: $('#fN').value, documento: $('#fD').value, telefono: $('#fT').value, acepta: $('#fA') ? $('#fA').checked : true })
+          .then(function () { S.lockModal = false; S.user.perfil_completo = true; S.user.nombre = $('#fN').value.trim(); $('#who').textContent = S.user.nombre + ' · ' + S.user.rol; saveSession(); closeModal(); toast('Perfil guardado'); go(S.tab); })
+          .catch(function (e) { $('#fE').textContent = e.message; });
+      };
+    }).catch(function (e) { toast(e.message, true); });
+  }
+
+  function vPerfil() {
+    $('#view').innerHTML = '<div class="card"><h2>Mi perfil</h2><p class="muted">Tus datos y tu consentimiento de tratamiento de datos.</p><button class="btn primary" id="pEdit">Ver / editar mis datos</button></div>';
+    $('#pEdit').onclick = function () { perfilModal(false); };
+    if (needsPerfil()) perfilModal(true);
+  }
+
+  function registrar(salida) {
+    modal('<h2>' + (salida ? 'Registrar salida' : 'Registrar entrada') + '</h2><p id="gS" class="muted">Obteniendo tu ubicación…</p>' +
+      (salida ? '' : '<p class="muted">Cuando la ubicación esté lista, toma tu foto de ingreso.</p>') +
+      '<input type="file" id="gF" accept="image/*" capture="user" class="hidden"><p class="err" id="gE"></p>' +
+      '<div class="acts"><button class="btn" id="gC">Cancelar</button><button class="btn primary" id="gP" disabled>' + (salida ? 'Confirmar salida' : 'Tomar foto') + '</button></div>');
+    var pos = null, busy = false; $('#gC').onclick = closeModal;
+    getPos().then(function (p) { pos = p; $('#gS').textContent = 'Ubicación lista (precisión ±' + Math.round(p.prec) + ' m).'; $('#gP').disabled = false; })
+      .catch(function (e) { $('#gS').textContent = ''; $('#gE').textContent = e.message; });
+    function enviar(foto) {
+      return api(salida ? 'checkOut' : 'checkIn', { lat: pos.lat, lng: pos.lng, prec: pos.prec, foto: foto }).then(function () { closeModal(); toast(salida ? 'Salida registrada' : 'Entrada registrada'); go('Turno'); });
+    }
+    $('#gP').onclick = function () { if (salida) { $('#gP').disabled = true; enviar('').catch(function (e) { $('#gE').textContent = e.message; $('#gP').disabled = false; }); } else $('#gF').click(); };
+    $('#gF').onchange = function () {
+      var f = this.files[0]; if (!f || busy) return; busy = true; $('#gE').textContent = ''; $('#gS').textContent = 'Subiendo foto…'; $('#gP').disabled = true;
+      compress(f, 1024).then(function (b64) { return api('subirFoto', { data: b64, mime: 'image/jpeg', etiqueta: 'entrada' }); })
+        .then(function (r) { return enviar(r.id); })
+        .catch(function (e) { busy = false; $('#gS').textContent = ''; $('#gE').textContent = e.message; $('#gP').disabled = false; });
+    };
+  }
+
+  function tablaTurnos(filas, admin) {
+    return '<div class="tblw"><table><thead><tr>' + (admin ? '<th>Barbero</th>' : '') + '<th>Fecha</th><th>Entrada</th><th>Salida</th><th>Tiempo</th><th>Estado</th><th>Foto</th><th>Mapa</th></tr></thead><tbody>' +
+      filas.map(function (r) {
+        return '<tr>' + (admin ? '<td>' + esc(r.nombre) + '</td>' : '') + '<td>' + esc(r.fecha) + '</td><td>' + esc(r.hora_entrada) + '</td><td>' + (r.hora_salida ? esc(r.hora_salida) : '<span class="tag warn">en turno</span>') + '</td><td>' + fmtMin(r.minutos) + '</td><td>' + estTag(r.estado) + (r.dist_local_m !== '' && r.dist_local_m != null ? ' <span class="muted" style="font-size:12px">' + esc(r.dist_local_m) + ' m</span>' : '') + '</td><td>' + fotoImg(r.foto_entrada) + '</td><td>' + mapLink(r.lat_entrada, r.lng_entrada, 'entrada') + ' ' + mapLink(r.lat_salida, r.lng_salida, 'salida') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' + (filas.length ? '' : '<p class="empty">Sin registros.</p>');
+  }
+
+  function vTurno() {
+    if (needsPerfil()) return vPerfil();
+    return api('asistenciaList', { desde: iso(new Date(Date.now() - 30 * 864e5)), hasta: iso(new Date()) }).then(function (r) {
+      var open = r.turno_abierto;
+      $('#view').innerHTML = '<div class="card turno"><p class="muted">Hola, ' + esc(S.user.nombre) + '</p><h2 style="margin:4px 0 8px">' + (open ? 'Turno en curso' : 'Sin turno abierto') + '</h2>' +
+        '<p class="muted">' + (open ? 'Registra tu salida cuando termines.' : 'Al registrar tu entrada se toma tu foto y tu ubicación en ese momento. No hay seguimiento continuo.') + '</p>' +
+        '<button class="btn primary big" id="bTurno">' + (open ? 'Registrar salida' : 'Registrar entrada') + '</button></div><h3>Mis últimos 30 días</h3>' + tablaTurnos(r.filas, false);
+      $('#bTurno').onclick = function () { registrar(open); };
+    });
+  }
+
+  function vAsistencia() {
+    var desde = S.asD || iso(new Date(Date.now() - 6 * 864e5)), hasta = S.asH || iso(new Date());
+    return Promise.all([api('asistenciaList', { desde: desde, hasta: hasta }), api('getLocal')]).then(function (a) {
+      var r = a[0], loc = a[1], adm = S.user.rol === 'admin';
+      $('#view').innerHTML = '<div class="bar"><label>Desde<input type="date" id="aD" value="' + desde + '"></label><label>Hasta<input type="date" id="aH" value="' + hasta + '"></label><button class="btn" id="aB">Ver</button></div>' +
+        '<div class="card" style="margin-bottom:14px"><b>Ubicación del local:</b> ' + (loc.lat === null ? '<span class="tag warn">sin configurar</span> (no se puede validar distancia)' : mapLink(loc.lat, loc.lng, loc.lat.toFixed(5) + ', ' + loc.lng.toFixed(5)) + ' · radio ' + loc.radio + ' m') +
+        (adm ? '<div class="bar" style="margin:10px 0 0"><label>Radio (m)<input type="number" id="aR" value="' + loc.radio + '" min="30" max="1000"></label><button class="btn" id="aL">Fijar con mi ubicación actual (estando en el local)</button></div>' : '') + '<p class="err" id="aE"></p></div>' +
+        tablaTurnos(r.filas, true);
+      $('#aB').onclick = function () { S.asD = $('#aD').value; S.asH = $('#aH').value; go('Asistencia'); };
+      if (adm) $('#aL').onclick = function () {
+        $('#aE').textContent = 'Obteniendo ubicación…';
+        getPos().then(function (p) { return api('setLocal', { lat: p.lat, lng: p.lng, radio: $('#aR').value }); }).then(function () { toast('Ubicación del local guardada'); go('Asistencia'); }).catch(function (e) { $('#aE').textContent = e.message; });
+      };
     });
   }
 

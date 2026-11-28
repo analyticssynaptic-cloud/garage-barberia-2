@@ -10,6 +10,8 @@ var FOLDER_ID = '1pJlSJD8RpvGPdyaIvJ_yNNrSoT1MjYmI';
 var SEED_ADMIN = { salt: 'fd60c93af6b187f6', hash: '0bb3c82fdacb10012d5b728b5a76c23d2c8935ef06f159857ec23b26a79e1ab9' };
 var SESSION_HOURS = 12;
 var UMBRAL_REVISION = 1000000; // Clausula 4a: gastos extraordinarios > $1.000.000 se revisan entre ambos
+var ASIS = ['id', 'barbero_id', 'usuario', 'nombre', 'fecha', 'hora_entrada', 'lat_entrada', 'lng_entrada', 'prec_entrada_m', 'dist_local_m', 'foto_entrada', 'fecha_salida', 'hora_salida', 'lat_salida', 'lng_salida', 'prec_salida_m', 'foto_salida', 'estado', 'creado_en'];
+var BARBERO_OK = ['me', 'logout', 'cambiarClave', 'schema', 'list', 'save', 'subirFoto', 'foto', 'miPerfil', 'guardarPerfil', 'checkIn', 'checkOut', 'asistenciaList'];
 var SIN_REVISION = ['arriendo', 'internet', 'camara_comercio', 'sayco_acinpro', 'sanidad_impuestos'];
 
 // ---------- Esquema ----------
@@ -18,24 +20,24 @@ var ENT = {
     c('nombre', 'text', 1), c('documento', 'text'), c('telefono', 'text'),
     c('modalidad', 'sel', 0, ['canon', 'porcentaje']), c('valor', 'num', 0, null, 'Canon mensual ($) o % sobre servicios'),
     c('silla', 'text'), c('estado', 'sel', 0, ['activo', 'inactivo']), c('fecha_ingreso', 'date'),
-    c('foto', 'foto'), c('notas', 'text')], write: ['admin'] },
+    c('foto', 'foto'), c('notas', 'text')], write: ['admin'], noBarbero: true },
   Clientes: { cols: [
     c('nombre', 'text', 1), c('telefono', 'text'), c('email', 'text'), c('fecha_nacimiento', 'date'),
-    c('barbero_id', 'ref:Barberos', 0, null, 'Barbero preferido'), c('foto', 'foto'), c('notas', 'text')], write: ['admin', 'operador'] },
+    c('barbero_id', 'ref:Barberos', 0, null, 'Barbero preferido'), c('foto', 'foto'), c('notas', 'text')], write: ['admin', 'operador', 'barbero'] },
   Citas: { cols: [
     c('fecha', 'date', 1), c('hora', 'text'), c('cliente_id', 'ref:Clientes'), c('barbero_id', 'ref:Barberos'),
     c('servicio', 'text'), c('valor', 'num'), c('estado', 'sel', 0, ['programada', 'atendida', 'cancelada', 'no_asistio']),
-    c('notas', 'text')], write: ['admin', 'operador'], dateKey: 'fecha' },
+    c('notas', 'text')], write: ['admin', 'operador', 'barbero'], dateKey: 'fecha' },
   Ingresos: { cols: [
     c('fecha', 'date', 1), c('tipo', 'sel', 1, ['canon_silla', 'servicio', 'producto', 'otro']),
     c('barbero_id', 'ref:Barberos'), c('cliente_id', 'ref:Clientes'), c('concepto', 'text'), c('valor', 'num', 1),
     c('metodo', 'sel', 0, ['efectivo', 'transferencia', 'nequi', 'daviplata', 'tarjeta', 'otro']),
-    c('comprobante', 'foto'), c('notas', 'text')], write: ['admin', 'operador'], dateKey: 'fecha' },
+    c('comprobante', 'foto'), c('notas', 'text')], write: ['admin', 'operador', 'barbero'], dateKey: 'fecha' },
   Gastos: { cols: [
     c('fecha', 'date', 1), c('clase', 'sel', 1, ['gasto', 'costo']),
     c('categoria', 'sel', 1, ['arriendo', 'internet', 'camara_comercio', 'sayco_acinpro', 'sanidad_impuestos', 'aseo', 'insumos', 'mantenimiento', 'comisiones', 'otros']),
     c('concepto', 'text', 1), c('valor', 'num', 1), c('proveedor', 'text'), c('urgente', 'sel', 0, ['no', 'si'], 'Reparacion urgente'),
-    c('soporte', 'foto'), c('notas', 'text')], extra: ['aprobacion', 'aprobado_por'], write: ['admin', 'operador'], dateKey: 'fecha' }
+    c('soporte', 'foto'), c('notas', 'text')], extra: ['aprobacion', 'aprobado_por'], write: ['admin', 'operador'], noBarbero: true, dateKey: 'fecha' }
 };
 var SYS = ['creado_por', 'creado_en', 'actualizado_en', 'anulado'];
 function c(k, t, req, o, label) { return { k: k, t: t, req: req ? 1 : 0, o: o || null, label: label || null }; }
@@ -62,17 +64,25 @@ function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setM
 function fail(msg, code) { var e = new Error(msg); e.code = code || ''; throw e; }
 
 function route(a, req, u) {
+  if (u.rol === 'barbero' && BARBERO_OK.indexOf(a) < 0) fail('No tienes permiso para esta accion', 'FORBIDDEN');
   switch (a) {
     case 'me': return pubUser(u);
     case 'logout': logout(req.token); return true;
     case 'cambiarClave': return cambiarClave(u, req);
-    case 'schema': return schemaOut();
+    case 'schema': return schemaOut(u);
+    case 'miPerfil': return miPerfil(u);
+    case 'guardarPerfil': return guardarPerfil(u, req);
+    case 'checkIn': return checkIn(u, req);
+    case 'checkOut': return checkOut(u, req);
+    case 'asistenciaList': return asistenciaList(u, req);
+    case 'setLocal': need(u, ['admin']); return setLocal(u, req);
+    case 'getLocal': need(u, ['admin', 'operador', 'consulta']); return localCfg();
     case 'list': return listEnt(req, u);
     case 'save': return saveEnt(req, u);
     case 'anular': need(u, ['admin']); return anular(req, u);
     case 'aprobarGasto': need(u, ['admin', 'consulta']); return aprobarGasto(req, u);
-    case 'subirFoto': need(u, ['admin', 'operador']); return subirFoto(req, u);
-    case 'foto': return getFoto(req.id);
+    case 'subirFoto': need(u, ['admin', 'operador', 'barbero']); return subirFoto(req, u);
+    case 'foto': return getFoto(req.id, u);
     case 'resumen': return resumen(req.mes);
     case 'cerrarCorte': need(u, ['admin']); return cerrarCorte(req.mes, u);
     case 'pagarCorte': need(u, ['admin']); return pagarCorte(req.mes, u);
@@ -93,7 +103,9 @@ function ensureSchema() {
   if (_ensured) return; _ensured = true;
   var book = ss();
   var defs = {
-    Usuarios: ['usuario', 'nombre', 'rol', 'salt', 'hash', 'activo', 'debe_cambiar', 'creado_en', 'ultimo_login'],
+    Usuarios: ['usuario', 'nombre', 'rol', 'salt', 'hash', 'activo', 'debe_cambiar', 'creado_en', 'ultimo_login', 'barbero_id', 'consentimiento_en'],
+    Config: ['clave', 'valor'],
+    Asistencia: ASIS,
     Sesiones: ['token_hash', 'usuario', 'expira'],
     Cortes: ['mes', 'ingresos', 'gastos', 'utilidad', 'parte_gestora', 'parte_participe', 'faltante_por_socio', 'fecha_limite_corte', 'fecha_limite_pago', 'estado', 'fecha_pago', 'cerrado_por'],
     Auditoria: ['fecha', 'usuario', 'accion', 'entidad', 'id', 'detalle']
@@ -113,9 +125,11 @@ function ensureSchema() {
       if (col.t === 'date' || col.t === 'text' || col.t === 'foto' || col.t.indexOf('ref') === 0) sh.getRange(2, i + 2, sh.getMaxRows() - 1, 1).setNumberFormat('@');
     });
   });
+  var as = book.getSheetByName('Asistencia');
+  [5, 6, 12, 13].forEach(function (i) { as.getRange(2, i, as.getMaxRows() - 1, 1).setNumberFormat('@'); });
   var us = book.getSheetByName('Usuarios');
   if (us.getLastRow() < 2) {
-    us.appendRow(['admin', 'Administrador', 'admin', SEED_ADMIN.salt, SEED_ADMIN.hash, 'SI', 'SI', now(), '']);
+    us.appendRow(['admin', 'Administrador', 'admin', SEED_ADMIN.salt, SEED_ADMIN.hash, 'SI', 'SI', now(), '', '', '']);
   }
   var s1 = book.getSheetByName('Sheet1') || book.getSheetByName('Hoja 1') || book.getSheetByName('Hoja1');
   if (s1 && s1.getLastRow() === 0 && book.getSheets().length > 1) book.deleteSheet(s1);
@@ -152,7 +166,7 @@ function sha(s) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)
     .map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
 }
-function pubUser(u) { return { usuario: u.usuario, nombre: u.nombre, rol: u.rol, debe_cambiar: u.debe_cambiar === 'SI' }; }
+function pubUser(u) { return { usuario: u.usuario, nombre: u.nombre, rol: u.rol, debe_cambiar: u.debe_cambiar === 'SI', barbero_id: u.barbero_id || '', perfil_completo: !!u.consentimiento_en }; }
 
 function login(req) {
   var user = String(req.usuario || '').trim().toLowerCase(), pwd = String(req.clave || '');
@@ -219,18 +233,24 @@ function cambiarClave(u, req) {
   return true;
 }
 function usuariosList() {
-  return readAll('Usuarios').map(function (r) { return { usuario: r.usuario, nombre: r.nombre, rol: r.rol, activo: r.activo, ultimo_login: r.ultimo_login }; });
+  return readAll('Usuarios').map(function (r) { return { usuario: r.usuario, nombre: r.nombre, rol: r.rol, activo: r.activo, ultimo_login: r.ultimo_login, barbero_id: r.barbero_id, perfil: r.consentimiento_en ? 'completo' : 'pendiente' }; });
 }
 function crearUsuario(req, u) {
   var user = String(req.usuario || '').trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,30}$/.test(user)) fail('Usuario: 3-30 caracteres (letras, numeros, . _ -)');
-  if (['admin', 'operador', 'consulta'].indexOf(req.rol) < 0) fail('Rol invalido');
+  if (['admin', 'operador', 'consulta', 'barbero'].indexOf(req.rol) < 0) fail('Rol invalido');
+  var bid = '';
+  if (req.rol === 'barbero') {
+    bid = String(req.barbero_id || '');
+    if (!readAll('Barberos').some(function (b) { return b.id === bid && b.anulado !== 'SI'; })) fail('Selecciona el barbero de la lista');
+    if (readAll('Usuarios').some(function (r) { return r.barbero_id === bid; })) fail('Ese barbero ya tiene usuario');
+  }
   checkPwd(req.clave);
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     if (readAll('Usuarios').some(function (r) { return r.usuario === user; })) fail('Ese usuario ya existe');
     var salt = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
-    ss().getSheetByName('Usuarios').appendRow([user, req.nombre || user, req.rol, salt, hashPwd(req.clave, salt), 'SI', 'SI', now(), '']);
+    ss().getSheetByName('Usuarios').appendRow([user, req.nombre || user, req.rol, salt, hashPwd(req.clave, salt), 'SI', 'SI', now(), '', bid, '']);
   } finally { lock.releaseLock(); }
   audit(u, 'crear_usuario', 'Usuarios', user, req.rol);
   return true;
@@ -254,15 +274,19 @@ function estadoUsuario(req, u) {
 }
 
 // ---------- CRUD generico ----------
-function schemaOut() {
+function schemaOut(u) {
   var o = {};
-  Object.keys(ENT).forEach(function (n) { o[n] = { cols: ENT[n].cols, write: ENT[n].write, dateKey: ENT[n].dateKey || null }; });
+  Object.keys(ENT).forEach(function (n) { if (u.rol === 'barbero' && ENT[n].noBarbero) return; o[n] = { cols: ENT[n].cols, write: ENT[n].write, dateKey: ENT[n].dateKey || null }; });
   return { entities: o, umbral: UMBRAL_REVISION };
 }
 function entOf(name) { if (!ENT[name]) fail('Entidad invalida'); return ENT[name]; }
 
 function listEnt(req, u) {
   var e = entOf(req.entity), rows = readAll(req.entity).filter(function (r) { return r.anulado !== 'SI'; });
+  if (u.rol === 'barbero') {
+    if (e.noBarbero) fail('No tienes permiso para ver esto', 'FORBIDDEN');
+    if (req.entity === 'Citas' || req.entity === 'Ingresos') rows = rows.filter(function (r) { return r.barbero_id === u.barbero_id; });
+  }
   if (e.dateKey && (req.desde || req.hasta)) rows = rows.filter(function (r) {
     var d = String(r[e.dateKey]); return (!req.desde || d >= req.desde) && (!req.hasta || d <= req.hasta);
   });
@@ -289,7 +313,9 @@ function cleanValue(col, v) {
 function saveEnt(req, u) {
   var name = req.entity, e = entOf(name);
   need(u, e.write);
-  var d = req.data || {}, sh = ss().getSheetByName(name), h = headersOf(name);
+  var d = req.data || {};
+  if (u.rol === 'barbero') d = barberoGuard(name, d, u);
+  var sh = ss().getSheetByName(name), h = headersOf(name);
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     var rec = {};
@@ -303,6 +329,8 @@ function saveEnt(req, u) {
       if (!old) fail('Registro no existe');
       if (old.anulado === 'SI') fail('Registro anulado');
       if (name === 'Gastos' && u.rol !== 'admin' && old.aprobacion === 'aprobado' && Number(old.valor) !== rec.valor) fail('Gasto ya aprobado: solo un admin puede cambiar el valor');
+      if (u.rol === 'barbero' && name === 'Citas' && old.barbero_id !== u.barbero_id) fail('Esa cita no es tuya', 'FORBIDDEN');
+      if (u.rol === 'barbero' && name === 'Clientes') rec.barbero_id = old.barbero_id;
       id = old.id;
       var row = h.map(function (k) { return k in rec ? rec[k] : old[k]; });
       if (name === 'Gastos') { applyGastoRule(rec, row, h, true, old); }
@@ -311,6 +339,7 @@ function saveEnt(req, u) {
       audit(u, 'editar', name, id, '');
     } else {
       id = name.slice(0, 3).toUpperCase() + '-' + Utilities.getUuid().slice(0, 8);
+      if (u.rol === 'barbero' && name === 'Clientes') rec.barbero_id = u.barbero_id;
       var row2 = h.map(function (k) { return k === 'id' ? id : (k in rec ? rec[k] : ''); });
       row2[h.indexOf('creado_por')] = u.usuario; row2[h.indexOf('creado_en')] = now(); row2[h.indexOf('actualizado_en')] = now();
       if (name === 'Gastos') applyGastoRule(rec, row2, h, false);
@@ -358,12 +387,22 @@ function subirFoto(req, u) {
   audit(u, 'subir_foto', 'Drive', f.getId(), f.getName());
   return { id: f.getId(), nombre: f.getName() };
 }
-function getFoto(id) {
+function enCarpeta(id) {
   id = String(id || '');
   if (!/^[A-Za-z0-9_-]{10,80}$/.test(id)) fail('Id de foto invalido');
   var f = DriveApp.getFileById(id), ok = false, it = f.getParents();
   while (it.hasNext()) if (it.next().getId() === FOLDER_ID) ok = true;
   if (!ok) fail('Archivo no autorizado', 'FORBIDDEN'); // solo archivos de la carpeta de la barberia
+  return f;
+}
+function fotoPermitida(id, u) {
+  if (u.rol !== 'barbero') return true;
+  var own = readAll('Asistencia').some(function (a) { return a.barbero_id === u.barbero_id && (a.foto_entrada === id || a.foto_salida === id); });
+  return own || readAll('Clientes').some(function (c) { return c.foto === id; }) || readAll('Ingresos').some(function (r) { return r.barbero_id === u.barbero_id && r.comprobante === id; });
+}
+function getFoto(id, u) {
+  if (!fotoPermitida(String(id || ''), u)) fail('No tienes permiso para ver esa foto', 'FORBIDDEN');
+  var f = enCarpeta(id);
   var b = f.getBlob();
   return { mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) };
 }
@@ -427,4 +466,138 @@ function pagarCorte(mes, u) {
   ss().getSheetByName('Cortes').getRange(x._row, 10, 1, 2).setValues([['pagado', today()]]);
   audit(u, 'pagar_corte', 'Cortes', mes, '');
   return true;
+}
+
+// ---------- Barberos: perfil, restricciones y asistencia ----------
+function barberoGuard(name, d, u) {
+  if (!u.barbero_id) fail('Tu usuario no esta ligado a un barbero', 'FORBIDDEN');
+  if (!u.consentimiento_en) fail('Completa tu perfil antes de continuar', 'PERFIL');
+  d = JSON.parse(JSON.stringify(d));
+  if (name === 'Citas') d.barbero_id = u.barbero_id;
+  if (name === 'Ingresos') {
+    if (d.id) fail('Un ingreso ya registrado solo lo corrige el administrador', 'FORBIDDEN');
+    d.barbero_id = u.barbero_id; d.tipo = 'servicio';
+  }
+  return d;
+}
+
+function miBarbero(u) {
+  var b = readAll('Barberos').filter(function (r) { return r.id === u.barbero_id && r.anulado !== 'SI'; })[0];
+  if (!b) fail('Tu usuario no esta ligado a un barbero', 'FORBIDDEN');
+  return b;
+}
+function miPerfil(u) {
+  need(u, ['barbero']);
+  var b = miBarbero(u);
+  return { nombre: b.nombre, documento: b.documento, telefono: b.telefono, silla: b.silla, perfil_completo: !!u.consentimiento_en, consentimiento_en: u.consentimiento_en || '' };
+}
+function guardarPerfil(u, req) {
+  need(u, ['barbero']);
+  var b = miBarbero(u);
+  var nombre = String(req.nombre || '').trim().slice(0, 80);
+  var doc = String(req.documento || '').replace(/[\s.\-]/g, '');
+  var tel = String(req.telefono || '').replace(/[\s\-()]/g, '');
+  if (nombre.length < 3) fail('Escribe tu nombre completo');
+  if (!/^\d{5,12}$/.test(doc)) fail('La cedula debe tener solo numeros (5 a 12 digitos)');
+  if (!/^\+?\d{7,15}$/.test(tel)) fail('Telefono invalido');
+  if (!u.consentimiento_en && req.acepta !== true) fail('Debes aceptar el tratamiento de datos para continuar');
+  var h = headersOf('Barberos'), sh = ss().getSheetByName('Barberos');
+  sh.getRange(b._row, h.indexOf('nombre') + 1).setValue(nombre);
+  sh.getRange(b._row, h.indexOf('documento') + 1).setValue(doc);
+  sh.getRange(b._row, h.indexOf('telefono') + 1).setValue(tel);
+  sh.getRange(b._row, h.indexOf('actualizado_en') + 1).setValue(now());
+  var us = ss().getSheetByName('Usuarios');
+  us.getRange(u._row, 2).setValue(nombre);
+  if (!u.consentimiento_en) us.getRange(u._row, 11).setValue(now());
+  audit(u, 'perfil', 'Barberos', b.id, u.consentimiento_en ? 'actualizado' : 'consentimiento aceptado');
+  return true;
+}
+
+function localCfg() {
+  var o = {}; readAll('Config').forEach(function (r) { o[r.clave] = r.valor; });
+  return { lat: o.LOCAL_LAT === undefined || o.LOCAL_LAT === '' ? null : Number(o.LOCAL_LAT), lng: o.LOCAL_LNG === undefined || o.LOCAL_LNG === '' ? null : Number(o.LOCAL_LNG), radio: Number(o.RADIO_M) || 150 };
+}
+function setLocal(u, req) {
+  if (req.limpiar) {
+    var s0 = ss().getSheetByName('Config');
+    readAll('Config').forEach(function (r) { if (r.clave === 'LOCAL_LAT' || r.clave === 'LOCAL_LNG') s0.getRange(r._row, 2).setValue(''); });
+    audit(u, 'limpiar_local', 'Config', '', '');
+    return localCfg();
+  }
+  var lat = Number(req.lat), lng = Number(req.lng), radio = Number(req.radio) || 150;
+  if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) fail('Coordenadas invalidas');
+  if (radio < 30 || radio > 1000) fail('El radio debe estar entre 30 y 1000 metros');
+  var sh = ss().getSheetByName('Config'), rows = readAll('Config');
+  [['LOCAL_LAT', lat], ['LOCAL_LNG', lng], ['RADIO_M', radio]].forEach(function (kv) {
+    var r = rows.filter(function (x) { return x.clave === kv[0]; })[0];
+    if (r) sh.getRange(r._row, 2).setValue(kv[1]); else sh.appendRow([kv[0], kv[1]]);
+  });
+  audit(u, 'fijar_local', 'Config', '', lat + ',' + lng + ' r=' + radio);
+  return localCfg();
+}
+function distM(a, b, c, d) {
+  var R = 6371000, rad = Math.PI / 180, dLat = (c - a) * rad, dLng = (d - b) * rad;
+  var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a * rad) * Math.cos(c * rad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return Math.round(2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x)));
+}
+function gps(req) {
+  var lat = Number(req.lat), lng = Number(req.lng);
+  if (req.lat === undefined || req.lat === null || req.lat === '' || !isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) fail('Ubicacion requerida: activa el GPS y permite el acceso a la ubicacion', 'NO_GPS');
+  return { lat: Math.round(lat * 100000) / 100000, lng: Math.round(lng * 100000) / 100000, prec: Math.round(Number(req.prec) || 0) };
+}
+function openShift(u) {
+  return readAll('Asistencia').filter(function (r) { return r.usuario === u.usuario && !r.hora_salida; })[0];
+}
+function checkIn(u, req) {
+  need(u, ['barbero']);
+  var b = miBarbero(u);
+  if (!u.consentimiento_en) fail('Completa tu perfil antes de continuar', 'PERFIL');
+  if (b.estado === 'inactivo') fail('Tu ficha esta inactiva. Habla con el administrador.');
+  var g = gps(req);
+  if (!req.foto) fail('La foto de ingreso es obligatoria');
+  enCarpeta(req.foto);
+  var cfg = localCfg(), dist = cfg.lat === null ? '' : distM(g.lat, g.lng, cfg.lat, cfg.lng);
+  var estado = dist === '' ? 'sin_referencia' : (dist <= cfg.radio ? 'en_local' : 'fuera_del_local');
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var ab = openShift(u);
+    if (ab) fail('Ya tienes un turno abierto desde ' + ab.fecha + ' ' + ab.hora_entrada + '. Registra la salida primero.');
+    var id = 'ASI-' + Utilities.getUuid().slice(0, 8);
+    ss().getSheetByName('Asistencia').appendRow([id, u.barbero_id, u.usuario, b.nombre, today(), Utilities.formatDate(new Date(), 'America/Bogota', 'HH:mm:ss'), g.lat, g.lng, g.prec, dist, req.foto, '', '', '', '', '', '', estado, now()]);
+    audit(u, 'entrada', 'Asistencia', id, estado + (dist !== '' ? ' ' + dist + 'm' : ''));
+    return { id: id, estado: estado, distancia_m: dist };
+  } finally { lock.releaseLock(); }
+}
+function checkOut(u, req) {
+  need(u, ['barbero']);
+  var g = gps(req);
+  if (req.foto) enCarpeta(req.foto);
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var ab = openShift(u);
+    if (!ab) fail('No tienes un turno abierto');
+    var h = ASIS, cfg = localCfg(), est = ab.estado;
+    if (cfg.lat !== null && distM(g.lat, g.lng, cfg.lat, cfg.lng) > cfg.radio) est += '+salida_fuera';
+    var sh = ss().getSheetByName('Asistencia');
+    var set = function (k, v) { sh.getRange(ab._row, h.indexOf(k) + 1).setValue(v); };
+    set('fecha_salida', today()); set('hora_salida', Utilities.formatDate(new Date(), 'America/Bogota', 'HH:mm:ss'));
+    set('lat_salida', g.lat); set('lng_salida', g.lng); set('prec_salida_m', g.prec); set('foto_salida', req.foto || ''); set('estado', est);
+    audit(u, 'salida', 'Asistencia', ab.id, est);
+    return { id: ab.id };
+  } finally { lock.releaseLock(); }
+}
+function asistenciaList(u, req) {
+  var rows = readAll('Asistencia');
+  if (u.rol === 'barbero') rows = rows.filter(function (r) { return r.usuario === u.usuario; });
+  var d1 = req.desde || '0000-00-00', d2 = req.hasta || '9999-99-99';
+  rows = rows.filter(function (r) { return String(r.fecha) >= d1 && String(r.fecha) <= d2; });
+  rows.forEach(function (r) {
+    delete r._row;
+    if (r.hora_salida && r.fecha_salida) {
+      var a = new Date(r.fecha + 'T' + r.hora_entrada + '-05:00'), b = new Date(r.fecha_salida + 'T' + r.hora_salida + '-05:00');
+      r.minutos = Math.max(0, Math.round((b - a) / 60000));
+    } else r.minutos = null;
+  });
+  rows.sort(function (a, b) { return (String(b.fecha) + String(b.hora_entrada)).localeCompare(String(a.fecha) + String(a.hora_entrada)); });
+  return { turno_abierto: u.rol === 'barbero' ? !!openShift(u) : null, filas: rows };
 }

@@ -6,13 +6,14 @@
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#111111">
 <title>Garage Barbería 2 · Gestión</title>
+<link rel="icon" type="image/svg+xml" href="logo-mark.svg">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div id="login" class="login hidden">
   <form id="loginForm" class="card login-card" autocomplete="on">
-    <div class="brand">GARAGE <span>BARBERÍA 2</span></div>
-    <p class="muted">Acceso al sistema de gestión</p>
+    <img class="logo-big" src="logo.svg" alt="Garage Barbería 2">
+    <p class="muted" style="text-align:center">Acceso al sistema de gestión</p>
     <label>Usuario<input id="lUser" autocomplete="username" required autocapitalize="none"></label>
     <label>Contraseña<input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary" id="lBtn">Ingresar</button>
@@ -22,7 +23,7 @@
 
 <div id="app" class="hidden">
   <header class="top">
-    <div class="brand sm">GARAGE <span>BARBERÍA 2</span></div>
+    <div class="brand sm"><img src="logo-mark.svg" alt="" class="logo-sm">GARAGE <span>BARBERÍA 2</span></div>
     <div class="who"><span id="who"></span><button class="btn ghost sm" id="btnPass">Clave</button><button class="btn ghost sm" id="btnOut">Salir</button></div>
   </header>
   <nav id="nav" class="nav"></nav>
