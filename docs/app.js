@@ -37,6 +37,7 @@
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (!j.ok) throw new Error(j.error);
+        if (j.data.user.rol === 'barbero') { localStorage.setItem('gb2b', JSON.stringify({ t: j.data.token, u: j.data.user })); location.href = 'barberos/'; return; }
         S.token = j.data.token; S.user = j.data.user; saveSession(); $('#lPass').value = ''; boot();
       })
       .catch(function (err) { $('#lErr').textContent = err.message || 'No se pudo conectar'; })
@@ -227,6 +228,7 @@
         '<div class="card kpi"><div class="l">Gastos y costos</div><div class="n">' + money(r.gastos) + '</div></div>' +
         '<div class="card kpi"><div class="l">Utilidad neta</div><div class="n ' + cls + '">' + money(r.utilidad) + '</div></div>' +
         '<div class="card kpi"><div class="l">Parte de cada socio (50%)</div><div class="n">' + (r.utilidad >= 0 ? money(r.parte_gestora) : '−' + money(r.faltante_por_socio) + ' <span class="muted" style="font-size:12px">(faltante por socio)</span>') + '</div></div></div>' +
+        (r.participacion ? '<div class="card" style="margin:10px 0"><b>Participación del proyecto (' + r.participacion.pct + '% de los ingresos):</b> ' + money(r.participacion.valor) + ' <span class="muted" style="font-size:12px">· informativo, no se resta de la utilidad de los socios</span></div>' : '') +
         '<p class="muted">Corte debe presentarse a más tardar el <b>' + esc(r.fecha_limite_corte) + '</b> y la utilidad pagarse el <b>' + esc(r.fecha_limite_pago) + '</b>. <span style="font-size:12px">' + esc(r.nota) + '</span></p>' +
         (r.gastos_pendientes.length ? '<h3>Gastos pendientes de aprobación (' + r.gastos_pendientes.length + ')</h3><div class="tblw"><table><tbody>' + r.gastos_pendientes.map(function (g) { return '<tr><td>' + esc(g.fecha) + '</td><td>' + esc(g.concepto) + '</td><td>' + money(g.valor) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') +
         '<h3>Canon de silla del mes</h3>' + (r.canon.length ? '<div class="tblw"><table><thead><tr><th>Barbero</th><th>Silla</th><th>Esperado</th><th>Pagado</th><th>Pendiente</th></tr></thead><tbody>' + r.canon.map(function (c) { return '<tr><td>' + esc(c.nombre) + '</td><td>' + esc(c.silla) + '</td><td>' + money(c.esperado) + '</td><td>' + money(c.pagado) + '</td><td>' + (c.pendiente ? '<span class="tag warn">' + money(c.pendiente) + '</span>' : '<span class="tag ok">al día</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="muted">No hay barberos activos con modalidad canon.</p>') +

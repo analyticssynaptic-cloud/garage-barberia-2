@@ -11,7 +11,7 @@ var SEED_ADMIN = { salt: 'fd60c93af6b187f6', hash: '0bb3c82fdacb10012d5b728b5a76
 var SESSION_HOURS = 12;
 var UMBRAL_REVISION = 1000000; // Clausula 4a: gastos extraordinarios > $1.000.000 se revisan entre ambos
 var ASIS = ['id', 'barbero_id', 'usuario', 'nombre', 'fecha', 'hora_entrada', 'lat_entrada', 'lng_entrada', 'prec_entrada_m', 'dist_local_m', 'foto_entrada', 'fecha_salida', 'hora_salida', 'lat_salida', 'lng_salida', 'prec_salida_m', 'foto_salida', 'estado', 'creado_en'];
-var BARBERO_OK = ['me', 'logout', 'cambiarClave', 'schema', 'list', 'save', 'subirFoto', 'foto', 'miPerfil', 'guardarPerfil', 'checkIn', 'checkOut', 'asistenciaList'];
+var BARBERO_OK = ['me', 'logout', 'cambiarClave', 'schema', 'list', 'save', 'subirFoto', 'foto', 'miPerfil', 'guardarPerfil', 'checkIn', 'checkOut', 'asistenciaList', 'batch'];
 var SIN_REVISION = ['arriendo', 'internet', 'camara_comercio', 'sayco_acinpro', 'sanidad_impuestos'];
 
 // ---------- Esquema ----------
@@ -311,7 +311,7 @@ function listEnt(req, u) {
   var e = entOf(req.entity), rows = readAll(req.entity).filter(function (r) { return r.anulado !== 'SI'; });
   if (u.rol === 'barbero') {
     if (e.noBarbero) fail('No tienes permiso para ver esto', 'FORBIDDEN');
-    if (req.entity === 'Citas' || req.entity === 'Ingresos') rows = rows.filter(function (r) { return r.barbero_id === u.barbero_id; });
+    if (req.entity === 'Citas' || req.entity === 'Ingresos' || req.entity === 'Clientes') rows = rows.filter(function (r) { return r.barbero_id === u.barbero_id; });
   }
   if (e.dateKey && (req.desde || req.hasta)) rows = rows.filter(function (r) {
     var d = String(r[e.dateKey]); return (!req.desde || d >= req.desde) && (!req.hasta || d <= req.hasta);
@@ -467,6 +467,11 @@ function bizDay(y, m, n) { // n-esimo dia habil (lun-vie) del mes m (1-12). No d
 function addBiz(d, n) { var x = new Date(d.getTime()), c = 0; while (c < n) { x.setDate(x.getDate() + 1); var w = x.getDay(); if (w !== 0 && w !== 6) c++; } return x; }
 function ymd(d) { return Utilities.formatDate(d, 'America/Bogota', 'yyyy-MM-dd'); }
 
+// Participacion del proyecto (% de los ingresos). Se cambia con la fila PARTICIPACION_PCT de la hoja Config.
+function pctPart() {
+  var r = readAll('Config').filter(function (x) { return x.clave === 'PARTICIPACION_PCT'; })[0];
+  var n = r ? Number(r.valor) : 5; return isNaN(n) ? 5 : n;
+}
 function resumen(mes) {
   mes = mes || today().slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(mes)) fail('Mes invalido (AAAA-MM)');
@@ -491,6 +496,7 @@ function resumen(mes) {
   var limPago = addBiz(limCorte, 5);
   return {
     mes: mes, ingresos: totalIng, gastos: totalGas, utilidad: util,
+    participacion: { pct: pctPart(), base: 'ingresos', valor: Math.round(totalIng * pctPart() / 100) },
     parte_gestora: util > 0 ? util / 2 : 0, parte_participe: util > 0 ? util / 2 : 0,
     faltante_por_socio: util < 0 ? -util / 2 : 0,
     por_tipo: porTipo, por_categoria: porCat, canon: canon,
