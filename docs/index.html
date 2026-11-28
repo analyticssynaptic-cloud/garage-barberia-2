@@ -11,13 +11,23 @@
 </head>
 <body>
 <div id="login" class="login hidden">
-  <form id="loginForm" class="card login-card" autocomplete="on">
+  <form id="mailForm" class="card login-card" autocomplete="on">
     <img class="logo-big" src="logo.svg" alt="Garage Barbería 2">
     <p class="muted" style="text-align:center">Acceso al sistema de gestión</p>
+    <label>Correo autorizado<input id="mMail" type="email" autocomplete="email" required autocapitalize="none"></label>
+    <label id="mCodeW" class="hidden">Código de 6 dígitos (te lo enviamos al correo)<input id="mCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+    <button class="btn primary" id="mBtn">Enviarme código</button>
+    <p class="err" id="mErr"></p>
+    <a href="#" id="toPass" class="muted" style="text-align:center;font-size:13px">Entrar con usuario y contraseña</a>
+  </form>
+  <form id="loginForm" class="card login-card hidden" autocomplete="on">
+    <img class="logo-big" src="logo.svg" alt="Garage Barbería 2">
+    <p class="muted" style="text-align:center">Acceso con usuario y contraseña</p>
     <label>Usuario<input id="lUser" autocomplete="username" required autocapitalize="none"></label>
     <label>Contraseña<input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary" id="lBtn">Ingresar</button>
     <p class="err" id="lErr"></p>
+    <a href="#" id="toMail" class="muted" style="text-align:center;font-size:13px">Entrar con mi correo</a>
   </form>
 </div>
 

@@ -39,7 +39,7 @@ var ENT = {
     c('concepto', 'text', 1), c('valor', 'num', 1), c('proveedor', 'text'), c('urgente', 'sel', 0, ['no', 'si'], 'Reparacion urgente'),
     c('soporte', 'foto'), c('notas', 'text')], extra: ['aprobacion', 'aprobado_por'], write: ['admin', 'operador'], noBarbero: true, dateKey: 'fecha' }
 };
-var SCHEMA_VER = 'v2'; // sube este valor si cambias columnas o hojas
+var SCHEMA_VER = 'v3'; // sube este valor si cambias columnas o hojas
 var SYS = ['creado_por', 'creado_en', 'actualizado_en', 'anulado'];
 function c(k, t, req, o, label) { return { k: k, t: t, req: req ? 1 : 0, o: o || null, label: label || null }; }
 function headersOf(name) { var e = ENT[name]; return ['id'].concat(e.cols.map(function (x) { return x.k; }), e.extra || [], SYS); }
@@ -54,6 +54,8 @@ function doPost(e) {
     ensureSchema();
     var a = req.action;
     if (a === 'login') return out(login(req));
+    if (a === 'pedirCodigo') return out({ ok: true, data: pedirCodigo(req) });
+    if (a === 'verificarCodigo') return out(verificarCodigo(req));
     var u = session(req.token);
     var res = route(a, req, u);
     return out({ ok: true, data: res });
@@ -121,6 +123,7 @@ function ensureSchema() {
   var defs = {
     Usuarios: ['usuario', 'nombre', 'rol', 'salt', 'hash', 'activo', 'debe_cambiar', 'creado_en', 'ultimo_login', 'barbero_id', 'consentimiento_en'],
     Config: ['clave', 'valor'],
+    Autorizados: ['correo', 'nombre', 'rol', 'activo'],
     Asistencia: ASIS,
     Sesiones: ['token_hash', 'usuario', 'expira'],
     Cortes: ['mes', 'ingresos', 'gastos', 'utilidad', 'parte_gestora', 'parte_participe', 'faltante_por_socio', 'fecha_limite_corte', 'fecha_limite_pago', 'estado', 'fecha_pago', 'cerrado_por'],
@@ -141,6 +144,10 @@ function ensureSchema() {
       if (col.t === 'date' || col.t === 'text' || col.t === 'foto' || col.t.indexOf('ref') === 0) sh.getRange(2, i + 2, sh.getMaxRows() - 1, 1).setNumberFormat('@');
     });
   });
+  var au = book.getSheetByName('Autorizados');
+  if (au.getLastRow() < 2) {
+    au.getRange(2, 1, 2, 4).setValues([['anzolaesneyder08@gmail.com', 'Esneyder Anzola', 'admin', 'SI'], ['esneyderanzola18@gmail.com', 'Esneyder Anzola', 'admin', 'SI']]);
+  }
   var as = book.getSheetByName('Asistencia');
   [5, 6, 12, 13].forEach(function (i) { as.getRange(2, i, as.getMaxRows() - 1, 1).setNumberFormat('@'); });
   var us = book.getSheetByName('Usuarios');
@@ -197,6 +204,10 @@ function login(req) {
     fail('Usuario o contraseña incorrectos', 'BAD_LOGIN');
   }
   cache.remove(key);
+  return crearSesion(row);
+}
+function crearSesion(row) {
+  var cache = CacheService.getScriptCache();
   var token = Utilities.getUuid() + Utilities.getUuid().replace(/-/g, '');
   var exp = new Date().getTime() + SESSION_HOURS * 3600 * 1000;
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
@@ -209,6 +220,46 @@ function login(req) {
   cache.put('s_' + sha(token), JSON.stringify({ usuario: row.usuario, exp: exp }), 3600);
   audit(row, 'login', 'Usuarios', row.usuario, '');
   return { ok: true, data: { token: token, user: pubUser(row) } };
+}
+// ---------- Ingreso con correo + codigo (hoja Autorizados) ----------
+function autorizado(correo) {
+  return readAll('Autorizados').filter(function (r) { return String(r.correo).trim().toLowerCase() === correo && String(r.activo).toUpperCase() === 'SI'; })[0];
+}
+function pedirCodigo(req) {
+  var correo = String(req.correo || '').trim().toLowerCase();
+  if (correo.length > 120 || !/^[^@ ]+@[^@ ]+[.][^@ ]+$/.test(correo)) fail('Escribe un correo valido');
+  var cache = CacheService.getScriptCache(), nk = 'otpn_' + correo, n = parseInt(cache.get(nk) || '0', 10);
+  if (n >= 4) fail('Demasiados codigos solicitados. Espera 10 minutos.', 'LOCKED');
+  cache.put(nk, String(n + 1), 600);
+  var a = autorizado(correo);
+  if (a) {
+    var codigo = ('000000' + (parseInt(sha(Utilities.getUuid()).slice(0, 8), 16) % 1000000)).slice(-6), salt = Utilities.getUuid().slice(0, 8);
+    cache.put('otp_' + correo, JSON.stringify({ h: sha(salt + codigo), s: salt, t: 0 }), 600);
+    MailApp.sendEmail({ to: correo, subject: 'Tu codigo de acceso - Garage Barberia 2', name: 'Garage Barberia 2',
+      body: ['Tu codigo de acceso es: ' + codigo, '', 'Vence en 10 minutos. Si no lo pediste tu, ignora este mensaje.'].join(String.fromCharCode(10)) });
+    audit(null, 'codigo_enviado', 'Autorizados', correo, '');
+  } else audit(null, 'codigo_correo_no_autorizado', 'Autorizados', correo, '');
+  return { enviado: true }; // misma respuesta exista o no el correo
+}
+function verificarCodigo(req) {
+  var correo = String(req.correo || '').trim().toLowerCase(), cod = String(req.codigo || '').replace(/[^0-9]/g, '');
+  var cache = CacheService.getScriptCache(), raw = cache.get('otp_' + correo);
+  if (!raw) fail('Codigo vencido o no solicitado. Pide uno nuevo.', 'BAD_LOGIN');
+  var o = JSON.parse(raw);
+  if (o.t >= 5) { cache.remove('otp_' + correo); fail('Demasiados intentos. Pide un codigo nuevo.', 'LOCKED'); }
+  if (sha(o.s + cod) !== o.h) { o.t++; cache.put('otp_' + correo, JSON.stringify(o), 600); Utilities.sleep(500); audit(null, 'codigo_incorrecto', 'Autorizados', correo, ''); fail('Codigo incorrecto', 'BAD_LOGIN'); }
+  cache.remove('otp_' + correo);
+  var a = autorizado(correo); if (!a) fail('Correo no autorizado', 'BAD_LOGIN');
+  var rol = ['admin', 'operador', 'consulta'].indexOf(a.rol) >= 0 ? a.rol : 'consulta';
+  var us = ss().getSheetByName('Usuarios'), row = readAll('Usuarios').filter(function (r) { return String(r.usuario).toLowerCase() === correo; })[0];
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    if (!row) us.appendRow([correo, a.nombre || correo, rol, 'correo', 'correo', 'SI', 'NO', now(), '', '', '']);
+    else us.getRange(row._row, 2, 1, 5).setValues([[a.nombre || row.nombre, rol, 'correo', 'correo', 'SI']]);
+  } finally { lock.releaseLock(); }
+  row = readAll('Usuarios').filter(function (r) { return String(r.usuario).toLowerCase() === correo; })[0];
+  dropUser(correo);
+  return crearSesion(row);
 }
 function purgeSessions(sh) {
   var n = sh.getLastRow(); if (n < 2) return;
@@ -230,6 +281,7 @@ function session(token) {
   if (uc) u = JSON.parse(uc);
   else {
     u = readAll('Usuarios').filter(function (x) { return x.usuario === usuario; })[0];
+    if (u && String(usuario).indexOf('@') > 0 && !autorizado(String(usuario).toLowerCase())) u.activo = 'NO'; // quitado de la hoja Autorizados
     if (u) cache.put('u_' + usuario, JSON.stringify(u), 300);
   }
   if (!u || u.activo !== 'SI') fail('Usuario inactivo', 'NO_SESSION');
@@ -660,3 +712,6 @@ function asistenciaList(u, req) {
   rows.sort(function (a, b) { return (String(b.fecha) + String(b.hora_entrada)).localeCompare(String(a.fecha) + String(a.hora_entrada)); });
   return { turno_abierto: u.rol === 'barbero' ? !!openShift(u) : null, filas: rows };
 }
+
+// Ejecutar UNA vez desde el editor para autorizar el envio de correos (permiso de Gmail/MailApp)
+function autorizarCorreo() { Logger.log('Cuota diaria de correos disponible: ' + MailApp.getRemainingDailyQuota()); }

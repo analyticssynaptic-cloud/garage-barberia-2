@@ -43,6 +43,26 @@
       .catch(function (err) { $('#lErr').textContent = err.message || 'No se pudo conectar'; })
       .then(function () { b.disabled = false; });
   });
+  // ---- Ingreso con correo + código ----
+  function post(b) {
+    return fetch(window.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(b) }).then(function (r) { return r.json(); })
+      .then(function (j) { if (!j.ok) throw new Error(j.error); return j.data; }, function () { throw new Error('No se pudo conectar'); });
+  }
+  $('#toPass').onclick = function (e) { e.preventDefault(); $('#mailForm').classList.add('hidden'); $('#loginForm').classList.remove('hidden'); };
+  $('#toMail').onclick = function (e) { e.preventDefault(); $('#loginForm').classList.add('hidden'); $('#mailForm').classList.remove('hidden'); };
+  var codeSent = false;
+  $('#mailForm').addEventListener('submit', function (e) {
+    e.preventDefault(); var b = $('#mBtn'); b.disabled = true; $('#mErr').textContent = '';
+    var p = codeSent ? post({ action: 'verificarCodigo', correo: $('#mMail').value, codigo: $('#mCode').value }) : post({ action: 'pedirCodigo', correo: $('#mMail').value });
+    p.then(function (d) {
+      if (!codeSent) { codeSent = true; $('#mCodeW').classList.remove('hidden'); $('#mCode').focus(); b.textContent = 'Entrar'; $('#mErr').style.color = 'var(--ok)'; $('#mErr').textContent = 'Si el correo está autorizado, te enviamos un código. Revisa tu bandeja (y spam).'; return; }
+      S.token = d.token; S.user = d.user; saveSession(); $('#mCode').value = ''; boot();
+    }).catch(function (err) {
+      $('#mErr').style.color = ''; $('#mErr').textContent = err.message;
+      if (/vencido|nuevo/i.test(err.message)) { codeSent = false; $('#mCodeW').classList.add('hidden'); $('#mBtn').textContent = 'Enviarme código'; }
+    })
+      .then(function () { b.disabled = false; });
+  });
   $('#btnOut').onclick = function () { api('logout').catch(function () { }).then(logoutLocal); };
   $('#btnPass').onclick = function () { passModal(false); };
 
